@@ -63,6 +63,11 @@ public static class Program
             Description = "Use the prerelease patch source, if available",
         };
 
+        var namesOption = new Option<string?>("--names")
+        {
+            Description = "Bundle name catalog used to name hashed bundles. Defaults to the file written by scan-names",
+        };
+
         var listCommand = new Command("list", "List all available bundles");
         listCommand.Arguments.Add(patternsArgument);
         listCommand.Options.Add(presetOption);
@@ -72,6 +77,7 @@ public static class Program
         listCommand.Options.Add(patchOption);
         listCommand.Options.Add(versionOption);
         listCommand.Options.Add(prereleaseOption);
+        listCommand.Options.Add(namesOption);
 
         listCommand.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -82,7 +88,8 @@ public static class Program
                 Obb: parseResult.GetValue(obbOption),
                 GameDir: parseResult.GetValue(gameDirOption),
                 Patch: parseResult.GetValue(patchOption),
-                Version: parseResult.GetValue(versionOption));
+                Version: parseResult.GetValue(versionOption),
+                NamesPath: parseResult.GetValue(namesOption));
 
             var patterns = parseResult.GetValue(patternsArgument) ?? [];
             await RunListAsync(patterns, options, cancellationToken);
@@ -152,6 +159,7 @@ public static class Program
         extractCommand.Options.Add(patchOption);
         extractCommand.Options.Add(versionOption);
         extractCommand.Options.Add(prereleaseOption);
+        extractCommand.Options.Add(namesOption);
 
         extractCommand.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -162,7 +170,8 @@ public static class Program
                 Obb: parseResult.GetValue(obbOption),
                 GameDir: parseResult.GetValue(gameDirOption),
                 Patch: parseResult.GetValue(patchOption),
-                Version: parseResult.GetValue(versionOption));
+                Version: parseResult.GetValue(versionOption),
+                NamesPath: parseResult.GetValue(namesOption));
 
             var selection = new BundleSelection(
                 Explicit: parseResult.GetValue(bundlesArgument) ?? [],
@@ -197,6 +206,7 @@ public static class Program
         spineCommand.Options.Add(patchOption);
         spineCommand.Options.Add(versionOption);
         spineCommand.Options.Add(prereleaseOption);
+        spineCommand.Options.Add(namesOption);
 
         spineCommand.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -207,7 +217,8 @@ public static class Program
                 Obb: parseResult.GetValue(obbOption),
                 GameDir: parseResult.GetValue(gameDirOption),
                 Patch: parseResult.GetValue(patchOption),
-                Version: parseResult.GetValue(versionOption));
+                Version: parseResult.GetValue(versionOption),
+                NamesPath: parseResult.GetValue(namesOption));
 
             var bundles = parseResult.GetValue(spineBundlesArgument) ?? [];
             var output = parseResult.GetValue(outputOption)!;
@@ -216,6 +227,50 @@ public static class Program
         });
 
         root.Subcommands.Add(spineCommand);
+
+        var catalogOutputOption = new Option<string?>("--output")
+        {
+            Description = "File to write the bundle name catalog to. Defaults to the shared catalog location",
+        };
+
+        var parallelismOption = new Option<int>("--parallel")
+        {
+            Description = "Number of bundles to read at once",
+            DefaultValueFactory = _ => Environment.ProcessorCount,
+        };
+
+        var scanNamesCommand = new Command(
+            "scan-names", "Build the bundle name catalog by reading the name each bundle records about itself");
+        scanNamesCommand.Options.Add(catalogOutputOption);
+        scanNamesCommand.Options.Add(parallelismOption);
+        scanNamesCommand.Options.Add(presetOption);
+        scanNamesCommand.Options.Add(primaryOption);
+        scanNamesCommand.Options.Add(obbOption);
+        scanNamesCommand.Options.Add(gameDirOption);
+        scanNamesCommand.Options.Add(patchOption);
+        scanNamesCommand.Options.Add(versionOption);
+        scanNamesCommand.Options.Add(prereleaseOption);
+        scanNamesCommand.Options.Add(namesOption);
+
+        scanNamesCommand.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var options = new SourceSetOptions(
+                Preset: parseResult.GetValue(presetOption),
+                Prerelease: parseResult.GetValue(prereleaseOption),
+                Primary: parseResult.GetValue(primaryOption),
+                Obb: parseResult.GetValue(obbOption),
+                GameDir: parseResult.GetValue(gameDirOption),
+                Patch: parseResult.GetValue(patchOption),
+                Version: parseResult.GetValue(versionOption),
+                NamesPath: parseResult.GetValue(namesOption));
+
+            var output = parseResult.GetValue(catalogOutputOption) ?? BundleNameCatalog.DefaultPath;
+            var parallelism = Math.Max(1, parseResult.GetValue(parallelismOption));
+            await RunScanNamesAsync(options, output, parallelism, cancellationToken);
+            return 0;
+        });
+
+        root.Subcommands.Add(scanNamesCommand);
 
         // Source problems (unknown preset, missing client config, unreachable CDN) are reported as one line, not
         // as a stack trace; anything else still goes to the default handler.
@@ -576,6 +631,70 @@ public static class Program
         {
             tempDir.Delete(recursive: true);
         }
+    }
+
+    private static async Task RunScanNamesAsync(
+        SourceSetOptions options, string outputPath, int parallelism, CancellationToken ct)
+    {
+        var bundleIndexReader = new UnityBundleIndexReader();
+        var resolved = await SourceSetBuilder.BuildAsync(options, bundleIndexReader, ct);
+
+        var blobs = await resolved.Sources.ListAllBlobsAsync(ct);
+        var bundleBlobs = blobs.Where(b => b.EndsWith(".uab", StringComparison.Ordinal)).ToList();
+
+        var names = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+        foreach (var known in BundleNameCatalog.Shared.Names)
+        {
+            names.TryAdd(known, 0);
+        }
+
+        foreach (var bundle in await resolved.Sources.ListAllBundlesAsync(ct))
+        {
+            if (!BlobNames.IsBlobName(bundle) && blobs.Contains(BlobNames.ForBundle(bundle)))
+            {
+                names.TryAdd(bundle, 0);
+            }
+        }
+
+        var read = 0;
+        var failed = 0;
+        var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = ct };
+
+        await Parallel.ForEachAsync(bundleBlobs, parallelOptions, async (blob, token) =>
+        {
+            try
+            {
+                var bytes = await resolved.Sources.FindBlobAsync(blob, token);
+                var description = bundleIndexReader.ReadBundleSelfDescription(bytes);
+                if (description is not null)
+                {
+                    foreach (var candidate in description.Dependencies.Prepend(description.Name))
+                    {
+                        if (blobs.Contains(BlobNames.ForBundle(candidate)))
+                        {
+                            names.TryAdd(candidate, 0);
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Interlocked.Increment(ref failed);
+                Console.Error.WriteLine($"Failed to read {blob}: {e.Message}");
+            }
+
+            var done = Interlocked.Increment(ref read);
+            if (done % 5000 == 0)
+            {
+                Console.Error.WriteLine($"Read {done}/{bundleBlobs.Count} bundles, {names.Count} names so far");
+            }
+        });
+
+        BundleNameCatalog.Save(outputPath, names.Keys);
+        var catalog = new BundleNameCatalog(names.Keys);
+        var named = bundleBlobs.Count(b => catalog.NameForBlob(b) is not null);
+
+        Console.WriteLine($"Named {named}/{bundleBlobs.Count} bundles ({failed} unreadable), {names.Count} names written to {outputPath}");
     }
 
     private static async Task RunListAsync(string[] patterns, SourceSetOptions options, CancellationToken ct)

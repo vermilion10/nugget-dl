@@ -40,7 +40,8 @@ public sealed record SourceSetOptions(
     string? GameDir = null,
     string? Patch = null,
     string? Version = null,
-    string? DecryptKeyOverride = null);
+    string? DecryptKeyOverride = null,
+    string? NamesPath = null);
 
 public static class SourceSetBuilder
 {
@@ -87,6 +88,8 @@ public static class SourceSetBuilder
         {
             throw new ArgumentException("--game-dir is only valid together with --primary local");
         }
+
+        BundleNameCatalog.UseShared(BundleNameCatalog.Load(options.NamesPath ?? BundleNameCatalog.DefaultPath));
 
         var sourceSet = new SourceSet(bundleIndexReader);
 

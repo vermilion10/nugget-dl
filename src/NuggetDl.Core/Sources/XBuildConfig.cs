@@ -51,15 +51,41 @@ public sealed partial record XBuildConfig(
         reader.ReadInt32(); // unknown int (0)
         var internalVersion = reader.ReadAlignedString();
         var buildNumber = reader.ReadAlignedString();
-        reader.ReadInt32(); // unknown int (4)
-        var key = reader.ReadAlignedString();
-
-        if (!KeyPattern().IsMatch(key))
-        {
-            throw new XBuildConfigException($"implausible patch key '{key}'");
-        }
+        var key = ReadKey(ref reader);
 
         return new XBuildConfig(bundleId, displayVersion, internalVersion, buildNumber, key);
+    }
+
+    private static string ReadKey(ref AlignedBinaryReader reader)
+    {
+        var start = reader.Position;
+        string? lastCandidate = null;
+
+        foreach (var hasBuildConfiguration in new[] { false, true })
+        {
+            reader.Position = start;
+            try
+            {
+                if (hasBuildConfiguration)
+                {
+                    reader.ReadAlignedString();
+                }
+
+                reader.ReadInt32(); // unknown int (4)
+                var candidate = reader.ReadAlignedString();
+                if (KeyPattern().IsMatch(candidate))
+                {
+                    return candidate;
+                }
+
+                lastCandidate = candidate;
+            }
+            catch (XBuildConfigException)
+            {
+            }
+        }
+
+        throw new XBuildConfigException($"implausible patch key '{lastCandidate}'");
     }
 
     /// <summary>
@@ -86,6 +112,12 @@ internal ref struct AlignedBinaryReader(ReadOnlySpan<byte> data)
 {
     private readonly ReadOnlySpan<byte> _data = data;
     private int _pos;
+
+    public int Position
+    {
+        readonly get => _pos;
+        set => _pos = value;
+    }
 
     public void Skip(int count)
     {

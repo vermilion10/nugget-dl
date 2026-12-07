@@ -48,7 +48,7 @@ dotnet build NuggetDl.sln
 
 ## Usage
 
-Three commands: `list`, `extract`, `spine`. All three share a set of source-selection options
+Four commands: `list`, `extract`, `spine`, `scan-names`. All of them share a set of source-selection options
 that decide which game server/version to pull from.
 
 ### Source selection (shared by all commands)
@@ -62,6 +62,7 @@ that decide which game server/version to pull from.
 | `--patch <type>` | Patch CDN source, e.g. `EN_PC`. |
 | `--version <x.y.z>` | Client version to target. Inferred from the primary source if omitted. |
 | `--prerelease` | Use the prerelease patch source, if one exists. |
+| `--names <file>` | Bundle name catalog used to name hashed bundles (see [`scan-names`](#scan-names)). Defaults to the catalog written by `scan-names`. |
 
 The `china-beta` preset additionally requires a `PATCH_SIGN_KEY` environment variable (its CDN
 requires signed requests; this isn't a value the tool can derive on its own).
@@ -142,6 +143,44 @@ the skeleton data/atlas/textures it references via cross-bundle Unity `PPtr`s (e
 `.../qishitutorial_role.ab`). `spine` finds and loads those siblings automatically, passing
 `foo.ab` also loads every bundle under `foo/`. Output is written per prefab found, as
 `<output>/<prefab-name>/<prefab-name>/{index.json,*.atlas,*.json,*.png}`.
+
+### `scan-names`
+
+From client 4.9.0 bundles are stored under hashed file names (the first 16 hex characters of the
+SHA-1 of the bundle path) and the index no longer records the original paths. A bundle can still
+be requested by its full path, since the hash is computed from it, but `list`, `--pattern` and the
+`--all-*` selections need to know which paths exist. `scan-names` rebuilds that knowledge by
+reading the name every bundle records about itself, plus the names of the bundles it depends on,
+and writes them to a catalog file.
+
+```bash
+# Build the catalog from a local install (fast, reads files from disk)
+dotnet run --project src/NuggetDl.Cli -- scan-names \
+  --primary local --game-dir "D:/Games/<game folder>"
+
+# Write the catalog somewhere else
+dotnet run --project src/NuggetDl.Cli -- scan-names \
+  --primary local --game-dir "D:/Games/<game folder>" --output ./bundle-names.txt
+```
+
+| Option | Description |
+|---|---|
+| `--output <file>` | Where to write the catalog. Defaults to `nugget-dl/bundle-names.txt` in the local application data folder (`%LOCALAPPDATA%` on Windows, `~/.local/share` on Linux), which every other command reads automatically. |
+| `--parallel <n>` | Bundles read at once. Defaults to the number of CPU cores. |
+
+Scanning a CDN source works too, but downloads every bundle, so a local install is strongly
+recommended. Re-run it after a client update to pick up new bundles; existing names are kept.
+Bundles the catalog doesn't cover are listed under their hashed blob name and can still be
+extracted by that name.
+
+### Client 4.9.0 and later
+
+- Bundles carry an extra header in front of the UnityFS data; it is stripped automatically.
+- Local installs keep the bundle index in `StreamingAssets/document/matrix/` and downloaded
+  updates in `StreamingAssets/download/matrix/`; both are read.
+- The patch CDN no longer serves its index at the known location. When it can't be reached,
+  the patch source is skipped with a warning and the PC starter (launcher) CDN is used on its
+  own. Hotfix-only bundle updates are therefore only available from a local install.
 
 ## Architecture
 

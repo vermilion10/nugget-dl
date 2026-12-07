@@ -127,6 +127,7 @@ public static class SpineCliBridge
     private static LoadedFile LoadBundle(
         AssetsManager am, string bundleName, byte[] bundleBytes, byte[]? decryptKeyBytes)
     {
+        bundleBytes = PrefixedBundle.Unwrap(bundleBytes);
         if (EncryptedBundleReader.IsEncryptedUnityFsBundle(bundleBytes))
         {
             if (decryptKeyBytes is null)

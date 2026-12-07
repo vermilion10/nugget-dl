@@ -1,5 +1,7 @@
 namespace NuggetDl.Core.Sources;
 
+public sealed record BundleSelfDescription(string Name, IReadOnlyList<string> Dependencies);
+
 /// <summary>
 /// The one seam where Core needs Unity asset-file parsing without depending
 /// on a specific parsing library. Implemented in NuggetDl.UnityInterop via
@@ -42,4 +44,6 @@ public interface IBundleIndexReader
     /// Returns null if no such object exists.
     /// </summary>
     byte[]? ReadObjectRawDataByName(byte[] assetFileBytes, string objectName);
+
+    BundleSelfDescription? ReadBundleSelfDescription(byte[] bundleBytes);
 }

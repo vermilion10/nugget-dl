@@ -16,6 +16,7 @@ public sealed class PcStarterSource : ISource
     private JsonNode? _cdnIndex;
     private Dictionary<string, BundleIndexEntry>? _matrixIndex;
     private Dictionary<string, string>? _resources;
+    private string? _matrixIndexUrl;
 
     public PcStarterSource(PcStarterData cdn, string cdnName, bool prerelease, IBundleIndexReader bundleIndexReader)
     {
@@ -84,6 +85,11 @@ public sealed class PcStarterSource : ISource
 
             var blob = dest.Split('/')[^1];
             resources[blob] = blobBase + basePath + dest;
+
+            if (dest.EndsWith("/matrix/index", StringComparison.Ordinal))
+            {
+                _matrixIndexUrl = resources[blob];
+            }
         }
 
         _resources = resources;
@@ -114,7 +120,13 @@ public sealed class PcStarterSource : ISource
         }
 
         var resources = await ResourcesAsync(ct);
-        var url = resources["index"];
+        if (_matrixIndexUrl is null)
+        {
+            _matrixIndex = IndexFromBlobNames(resources.Keys);
+            return _matrixIndex;
+        }
+
+        var url = _matrixIndexUrl;
         var response = await CdnHttpClient.Instance.GetAsync(url, ct);
         if (response.StatusCode != HttpStatusCode.OK)
         {
@@ -127,6 +139,18 @@ public sealed class PcStarterSource : ISource
 
         _matrixIndex = IndexCodec.ParseIndex(indexBytes);
         return _matrixIndex;
+    }
+
+    private static Dictionary<string, BundleIndexEntry> IndexFromBlobNames(IEnumerable<string> blobs)
+    {
+        var catalog = BundleNameCatalog.Shared;
+        var index = new Dictionary<string, BundleIndexEntry>();
+        foreach (var blob in blobs.Where(BlobNames.IsBlobName))
+        {
+            index[catalog.NameForBlob(blob) ?? blob] = new BundleIndexEntry(blob, string.Empty, 0);
+        }
+
+        return index;
     }
 
     private async Task<string> BasePathAsync(CancellationToken ct)

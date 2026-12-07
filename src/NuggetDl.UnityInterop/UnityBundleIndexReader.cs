@@ -72,6 +72,7 @@ public sealed class UnityBundleIndexReader : IBundleIndexReader
     private (AssetsManager Manager, AssetsFileInstance AssetsFileInstance, Dictionary<string, AssetFileInfo> ContainerMap)
         LoadBundleContainer(byte[] bundleBytes)
     {
+        bundleBytes = PrefixedBundle.Unwrap(bundleBytes);
         var am = new AssetsManager();
         AssetsFileInstance afileInst;
 
@@ -103,6 +104,30 @@ public sealed class UnityBundleIndexReader : IBundleIndexReader
 
         var containerMap = BuildContainerPathMap(am, afileInst);
         return (am, afileInst, containerMap);
+    }
+
+    public BundleSelfDescription? ReadBundleSelfDescription(byte[] bundleBytes)
+    {
+        var (am, afileInst, _) = LoadBundleContainer(bundleBytes);
+        var bundleInfo = afileInst.file.GetAssetsOfType(AssetClassID.AssetBundle).FirstOrDefault();
+        if (bundleInfo is null)
+        {
+            return null;
+        }
+
+        var bundleField = am.GetBaseField(afileInst, bundleInfo);
+        var name = bundleField["m_AssetBundleName"].IsDummy ? string.Empty : bundleField["m_AssetBundleName"].AsString;
+        if (string.IsNullOrEmpty(name))
+        {
+            name = bundleField["m_Name"].AsString;
+        }
+
+        var dependencies = bundleField["m_Dependencies.Array"].Children
+            .Select(child => child.AsString)
+            .Where(dependency => !string.IsNullOrEmpty(dependency))
+            .ToList();
+
+        return new BundleSelfDescription(name, dependencies);
     }
 
     public byte[]? ReadObjectRawDataByName(byte[] assetFileBytes, string objectName)

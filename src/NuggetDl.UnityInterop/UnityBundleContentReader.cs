@@ -25,6 +25,7 @@ public sealed class UnityBundleContentReader : IBundleContentReader
 
     public IReadOnlyList<BundleAsset> LoadContents(byte[] bundleBytes)
     {
+        bundleBytes = PrefixedBundle.Unwrap(bundleBytes);
         var am = new AssetsManager();
         AssetsFileInstance afileInst;
         IReadOnlyDictionary<string, byte[]> siblingEntries;

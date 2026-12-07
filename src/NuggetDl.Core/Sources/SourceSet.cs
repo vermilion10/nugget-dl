@@ -85,6 +85,18 @@ public sealed class SourceSet
 
         var source = await PatchCdnSource.CreateAsync(
             patchType, cdnData, version, _bundleIndexReader, key, ct);
+
+        try
+        {
+            await source.BundleNamesAsync(ct);
+        }
+        catch (BlobDownloadException e)
+        {
+            Console.Error.WriteLine(
+                $"Patch source {patchType} {version} is unavailable ({e.Message}); continuing without it");
+            return;
+        }
+
         Sources.Add(source);
     }
 
@@ -161,6 +173,15 @@ public sealed class SourceSet
             }
         }
 
+        var hashed = BlobNames.ForBundle(bundle);
+        foreach (var source in Sources)
+        {
+            if (await source.HasBlobAsync(hashed, ct))
+            {
+                return hashed;
+            }
+        }
+
         return null;
     }
 
@@ -191,6 +212,22 @@ public sealed class SourceSet
             throw new BlobNotFoundException($"Failed to resolve bundle {bundle}");
         }
 
+        return await FindBlobAsync(blob, ct);
+    }
+
+    public async Task<IReadOnlySet<string>> ListAllBlobsAsync(CancellationToken ct = default)
+    {
+        var all = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var source in Sources)
+        {
+            all.UnionWith((await source.ResourcesAsync(ct)).Keys);
+        }
+
+        return all;
+    }
+
+    public async Task<byte[]> FindBlobAsync(string blob, CancellationToken ct = default)
+    {
         var foundInSource = false;
         Exception? lastError = null;
 

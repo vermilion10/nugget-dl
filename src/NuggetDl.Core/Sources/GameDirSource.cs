@@ -26,8 +26,10 @@ public static class GameDirResolver
         {
             var streaming = Path.GetFullPath(Path.Combine(root, streamingRel));
             var index = Path.Combine(streaming, "resource", "matrix", "index");
+            var documentIndex = Path.Combine(streaming, "document", "matrix", "index");
             tried.Add(index);
-            if (!File.Exists(index))
+            tried.Add(documentIndex);
+            if (!File.Exists(index) && !File.Exists(documentIndex))
             {
                 continue;
             }
@@ -42,7 +44,11 @@ public static class GameDirResolver
 
     private static List<string> MatrixDirs(string streaming)
     {
-        var dirs = new List<string> { Path.Combine(streaming, "resource", "matrix") };
+        var dirs = new List<string>
+        {
+            Path.Combine(streaming, "resource", "matrix"),
+            Path.Combine(streaming, "download", "matrix"),
+        };
         var document = Path.Combine(streaming, "document", "matrix");
         if (Directory.Exists(document))
         {
@@ -164,6 +170,11 @@ public sealed class GameDirSource : ISource
         foreach (var matrixDir in _layout.MatrixDirs)
         {
             var indexPath = Path.Combine(matrixDir, "index");
+            if (!File.Exists(indexPath))
+            {
+                continue;
+            }
+
             var indexFileBytes = File.ReadAllBytes(indexPath);
 
             var indexBytes = _bundleIndexReader.ReadTextAssetByBasename(indexFileBytes, "index.bytes")

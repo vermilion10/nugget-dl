@@ -41,6 +41,11 @@ public static class IndexCodec
             throw new SourceIndexException("Index payload was not a top-level array");
         }
 
+        if (IsBlobKeyed(slots[0]))
+        {
+            return ToBlobKeyedMap((IDictionary<object, object>)slots[0]);
+        }
+
         var index = ToBundleMap(slots[0]);
 
         if (slots.Length > 1 && slots[1] is IDictionary<object, object> partials)
@@ -55,6 +60,34 @@ public static class IndexCodec
         }
 
         return index;
+    }
+
+    private static bool IsBlobKeyed(object slot) =>
+        slot is IDictionary<object, object> raw
+        && raw.Values.FirstOrDefault() is object[] { Length: >= 6 };
+
+    private static Dictionary<string, BundleIndexEntry> ToBlobKeyedMap(IDictionary<object, object> raw)
+    {
+        var catalog = BundleNameCatalog.Shared;
+        var result = new Dictionary<string, BundleIndexEntry>(raw.Count);
+        foreach (var (key, value) in raw)
+        {
+            var blob = ToStringKey(key);
+            if (value is not object[] tuple || tuple.Length < 3)
+            {
+                throw new SourceIndexException($"Index entry for blob '{blob}' was not a tuple");
+            }
+
+            var recordedName = ToStringKey(tuple[0]);
+            var bundleName = recordedName.Length > 0 ? recordedName : catalog.NameForBlob(blob) ?? blob;
+
+            result[bundleName] = new BundleIndexEntry(
+                Blob: blob,
+                Sha1: ToStringKey(tuple[1]),
+                Size: Convert.ToInt64(tuple[2]));
+        }
+
+        return result;
     }
 
     private static Dictionary<string, BundleIndexEntry> ToBundleMap(object slot)
