@@ -23,7 +23,9 @@ public sealed class UnityBundleContentReader : IBundleContentReader
         _decryptKeyBytes = string.IsNullOrEmpty(key) ? null : System.Text.Encoding.UTF8.GetBytes(key);
     }
 
-    public IReadOnlyList<BundleAsset> LoadContents(byte[] bundleBytes)
+    public IReadOnlyList<BundleAsset> LoadContents(byte[] bundleBytes) => LoadContents(bundleBytes, null);
+
+    public IReadOnlyList<BundleAsset> LoadContents(byte[] bundleBytes, Func<string, bool>? include)
     {
         bundleBytes = PrefixedBundle.Unwrap(bundleBytes);
         var am = new AssetsManager();
@@ -76,6 +78,11 @@ public sealed class UnityBundleContentReader : IBundleContentReader
 
         foreach (var (path, info) in containerMap)
         {
+            if (include is not null && !include(path))
+            {
+                continue;
+            }
+
             try
             {
                 if (path.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase))

@@ -46,4 +46,6 @@ public interface IBundleIndexReader
     byte[]? ReadObjectRawDataByName(byte[] assetFileBytes, string objectName);
 
     BundleSelfDescription? ReadBundleSelfDescription(byte[] bundleBytes);
+
+    IReadOnlyList<string> ReadContainerPaths(byte[] bundleBytes);
 }

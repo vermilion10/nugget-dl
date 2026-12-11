@@ -95,6 +95,9 @@ flag:
 | `--all-audio` | Every `.acb` bundle. |
 | `--all-video` | Every `.usm` bundle. |
 | `--hls` | Also emit an HLS variant playlist for each video, alongside the MP4. |
+| `--asset <path>` | Only this asset, given by its path inside the bundles (e.g. `assets/product/texture/image/<folder>/<name>.png`), found through the asset index (see [`scan-assets`](#scan-assets)); repeatable. Only the requested assets are decoded and written, not the rest of their bundle. |
+| `--asset-list <file>` | A file with one asset path per line, extracted like `--asset`. |
+| `--asset-index <file>` | Asset index to use. Defaults to the one written by `scan-assets`. |
 
 ```bash
 # One bundle by exact name (discover names with `list`)
@@ -108,6 +111,10 @@ dotnet run --project src/NuggetDl.Cli -- extract \
 
 # Every image bundle
 dotnet run --project src/NuggetDl.Cli -- extract --all-images --preset global --output ./out
+
+# Single images by asset path (needs the asset index, see scan-assets)
+dotnet run --project src/NuggetDl.Cli -- extract \
+  --asset-list ./icons.txt --primary local --game-dir "D:/Games/<game folder>" --output ./out
 
 # A video, with HLS as well as MP4
 dotnet run --project src/NuggetDl.Cli -- extract \
@@ -172,6 +179,29 @@ Scanning a CDN source works too, but downloads every bundle, so a local install 
 recommended. Re-run it after a client update to pick up new bundles; existing names are kept.
 Bundles the catalog doesn't cover are listed under their hashed blob name and can still be
 extracted by that name.
+
+### `scan-assets`
+
+Many small images (icons, portraits, UI images) are not stored in a bundle of their own but packed
+together into numbered texture bundles, so an asset's path doesn't say which bundle holds it.
+`scan-assets` reads the list of asset paths every bundle contains and writes an index from asset
+path to bundle, which `extract --asset` uses.
+
+```bash
+# Index every texture bundle of a local install
+dotnet run --project src/NuggetDl.Cli -- scan-assets \
+  --primary local --game-dir "D:/Games/<game folder>"
+```
+
+| Option | Description |
+|---|---|
+| `--output <file>` | Where to write the index. Defaults to `nugget-dl/asset-index.tsv` in the local application data folder, which `extract --asset` reads automatically. |
+| `--pattern <substring>` | Only read bundles whose name contains this; repeatable, AND-combined. Defaults to `texture`. |
+| `--all` | Read every `.ab` bundle. |
+| `--parallel <n>` | Bundles read at once. Defaults to the number of CPU cores. |
+
+Run it after `scan-names`, since it reads only bundles whose names are known, and again after a
+client update. Like `scan-names`, it is much faster against a local install.
 
 ### Client 4.9.0 and later
 

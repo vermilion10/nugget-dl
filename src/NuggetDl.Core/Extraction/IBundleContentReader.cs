@@ -37,4 +37,6 @@ public interface IBundleContentReader
     /// set of types and ignoring the rest.
     /// </summary>
     IReadOnlyList<BundleAsset> LoadContents(byte[] bundleBytes);
+
+    IReadOnlyList<BundleAsset> LoadContents(byte[] bundleBytes, Func<string, bool>? include);
 }

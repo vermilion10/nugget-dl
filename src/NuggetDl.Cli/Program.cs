@@ -142,6 +142,21 @@ public static class Program
             Description = "Also generate an HLS variant playlist for each video, alongside the MP4",
         };
 
+        var assetOption = new Option<string[]>("--asset")
+        {
+            Description = "Extract only this asset, found through the asset index, e.g. assets/product/texture/image/<folder>/<name>.png; repeatable",
+        };
+
+        var assetListOption = new Option<string?>("--asset-list")
+        {
+            Description = "File with one asset path per line, extracted like --asset",
+        };
+
+        var assetIndexOption = new Option<string?>("--asset-index")
+        {
+            Description = "Asset index written by scan-assets. Defaults to the shared asset index location",
+        };
+
         var extractCommand = new Command("extract", "Extract one or more bundles to disk");
         extractCommand.Arguments.Add(bundlesArgument);
         extractCommand.Options.Add(outputOption);
@@ -152,6 +167,9 @@ public static class Program
         extractCommand.Options.Add(allAudioOption);
         extractCommand.Options.Add(allVideoOption);
         extractCommand.Options.Add(hlsOption);
+        extractCommand.Options.Add(assetOption);
+        extractCommand.Options.Add(assetListOption);
+        extractCommand.Options.Add(assetIndexOption);
         extractCommand.Options.Add(presetOption);
         extractCommand.Options.Add(primaryOption);
         extractCommand.Options.Add(obbOption);
@@ -184,7 +202,21 @@ public static class Program
 
             var output = parseResult.GetValue(outputOption)!;
             var hls = parseResult.GetValue(hlsOption);
-            return await RunExtractAsync(selection, output, hls, options, cancellationToken);
+            var assets = (parseResult.GetValue(assetOption) ?? []).ToList();
+            var assetList = parseResult.GetValue(assetListOption);
+            if (assetList is not null)
+            {
+                if (!File.Exists(assetList))
+                {
+                    Console.Error.WriteLine($"Asset list {assetList} not found");
+                    return 1;
+                }
+
+                assets.AddRange(File.ReadLines(assetList).Select(line => line.Trim()).Where(line => line.Length > 0));
+            }
+
+            var assetIndex = parseResult.GetValue(assetIndexOption) ?? AssetCatalog.DefaultPath;
+            return await RunExtractAsync(selection, assets, assetIndex, output, hls, options, cancellationToken);
         });
 
         var root = new RootCommand("nugget-dl");
@@ -271,6 +303,57 @@ public static class Program
         });
 
         root.Subcommands.Add(scanNamesCommand);
+
+        var assetIndexOutputOption = new Option<string?>("--output")
+        {
+            Description = "File to write the asset index to. Defaults to the shared asset index location",
+        };
+
+        var scanPatternOption = new Option<string[]>("--pattern")
+        {
+            Description = "Only read bundles containing all of these (case-insensitive substring); repeatable. Defaults to \"texture\"",
+        };
+
+        var scanAllOption = new Option<bool>("--all")
+        {
+            Description = "Read every .ab bundle instead of only texture bundles",
+        };
+
+        var scanAssetsCommand = new Command(
+            "scan-assets", "Build the asset index by reading which asset paths each bundle contains");
+        scanAssetsCommand.Options.Add(assetIndexOutputOption);
+        scanAssetsCommand.Options.Add(scanPatternOption);
+        scanAssetsCommand.Options.Add(scanAllOption);
+        scanAssetsCommand.Options.Add(parallelismOption);
+        scanAssetsCommand.Options.Add(presetOption);
+        scanAssetsCommand.Options.Add(primaryOption);
+        scanAssetsCommand.Options.Add(obbOption);
+        scanAssetsCommand.Options.Add(gameDirOption);
+        scanAssetsCommand.Options.Add(patchOption);
+        scanAssetsCommand.Options.Add(versionOption);
+        scanAssetsCommand.Options.Add(prereleaseOption);
+        scanAssetsCommand.Options.Add(namesOption);
+
+        scanAssetsCommand.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var options = new SourceSetOptions(
+                Preset: parseResult.GetValue(presetOption),
+                Prerelease: parseResult.GetValue(prereleaseOption),
+                Primary: parseResult.GetValue(primaryOption),
+                Obb: parseResult.GetValue(obbOption),
+                GameDir: parseResult.GetValue(gameDirOption),
+                Patch: parseResult.GetValue(patchOption),
+                Version: parseResult.GetValue(versionOption),
+                NamesPath: parseResult.GetValue(namesOption));
+
+            var output = parseResult.GetValue(assetIndexOutputOption) ?? AssetCatalog.DefaultPath;
+            var patterns = parseResult.GetValue(scanPatternOption) ?? [];
+            var all = parseResult.GetValue(scanAllOption);
+            var parallelism = Math.Max(1, parseResult.GetValue(parallelismOption));
+            return await RunScanAssetsAsync(options, output, all ? [] : patterns.Length > 0 ? patterns : ["texture"], parallelism, cancellationToken);
+        });
+
+        root.Subcommands.Add(scanAssetsCommand);
 
         // Source problems (unknown preset, missing client config, unreachable CDN) are reported as one line, not
         // as a stack trace; anything else still goes to the default handler.
@@ -391,15 +474,57 @@ public static class Program
     }
 
     private static async Task<int> RunExtractAsync(
-        BundleSelection selection, string outputDir, bool hls, SourceSetOptions options, CancellationToken ct)
+        BundleSelection selection,
+        IReadOnlyList<string> assets,
+        string assetIndexPath,
+        string outputDir,
+        bool hls,
+        SourceSetOptions options,
+        CancellationToken ct)
     {
         var bundleIndexReader = new UnityBundleIndexReader();
         var resolved = await SourceSetBuilder.BuildAsync(options, bundleIndexReader, ct);
 
         var bundles = await ResolveSelectionAsync(selection, resolved.Sources, ct);
+        var wholeBundles = bundles.ToHashSet(StringComparer.Ordinal);
+        var assetsByBundle = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var failCount = 0;
+        var missingAssets = 0;
+
+        if (assets.Count > 0)
+        {
+            var catalog = AssetCatalog.Load(assetIndexPath);
+            if (catalog.Count == 0)
+            {
+                Console.Error.WriteLine($"No asset index at {assetIndexPath}; run scan-assets first");
+                return 1;
+            }
+
+            foreach (var asset in assets.Select(AssetCatalog.Normalize).Distinct(StringComparer.Ordinal))
+            {
+                var bundle = catalog.BundleFor(asset);
+                if (bundle is null)
+                {
+                    Console.Error.WriteLine($"Asset not in the index: {asset}");
+                    missingAssets++;
+                    continue;
+                }
+
+                if (!assetsByBundle.TryGetValue(bundle, out var wanted))
+                {
+                    wanted = new HashSet<string>(StringComparer.Ordinal);
+                    assetsByBundle[bundle] = wanted;
+                }
+
+                wanted.Add(asset);
+            }
+
+            bundles = bundles.Union(assetsByBundle.Keys, StringComparer.Ordinal).OrderBy(b => b, StringComparer.Ordinal).ToList();
+        }
+
         if (bundles.Count == 0)
         {
-            Console.Error.WriteLine("No bundles specified");
+            Console.Error.WriteLine(missingAssets > 0 ? "None of the requested assets are in the index" : "No bundles specified");
             return 1;
         }
 
@@ -459,8 +584,6 @@ public static class Program
             }
         }
 
-        var failCount = 0;
-
         try
         {
             foreach (var bundle in bundles)
@@ -475,9 +598,12 @@ public static class Program
                     if (bundle.EndsWith(".ab", StringComparison.OrdinalIgnoreCase))
                     {
                         var bundleBytes = await resolved.Sources.FindBundleAsync(bundle, ct);
-                        var assets = contentReader.LoadContents(bundleBytes);
+                        Func<string, bool>? include = !wholeBundles.Contains(bundle) && assetsByBundle.TryGetValue(bundle, out var wanted)
+                            ? path => wanted.Contains(AssetCatalog.Normalize(path))
+                            : null;
+                        var contents = contentReader.LoadContents(bundleBytes, include);
                         BundleExtractor.ExtractBundle(
-                            assets,
+                            contents,
                             outputDir,
                             resolved.Version,
                             onExtracted: path => Console.WriteLine($"Extracted {path}"));
@@ -526,7 +652,12 @@ public static class Program
             Console.Error.WriteLine($"{failCount} of {bundles.Count} bundle(s) failed");
         }
 
-        return failCount > 0 ? 1 : 0;
+        if (missingAssets > 0)
+        {
+            Console.Error.WriteLine($"{missingAssets} asset(s) not in the index");
+        }
+
+        return failCount > 0 || missingAssets > 0 ? 1 : 0;
     }
 
     /// <summary>Resolves an .acb's companion .awb (via the cue sheet if one
@@ -695,6 +826,56 @@ public static class Program
         var named = bundleBlobs.Count(b => catalog.NameForBlob(b) is not null);
 
         Console.WriteLine($"Named {named}/{bundleBlobs.Count} bundles ({failed} unreadable), {names.Count} names written to {outputPath}");
+    }
+
+    private static async Task<int> RunScanAssetsAsync(
+        SourceSetOptions options, string outputPath, string[] patterns, int parallelism, CancellationToken ct)
+    {
+        var bundleIndexReader = new UnityBundleIndexReader();
+        var resolved = await SourceSetBuilder.BuildAsync(options, bundleIndexReader, ct);
+
+        var abBundles = (await resolved.Sources.ListAllBundlesAsync(ct))
+            .Where(b => b.EndsWith(".ab", StringComparison.OrdinalIgnoreCase));
+        var bundles = (patterns.Length > 0 ? FilterBundles(abBundles, patterns) : abBundles.ToList())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (bundles.Count == 0)
+        {
+            Console.Error.WriteLine("No bundles match");
+            return 1;
+        }
+
+        var entries = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        var read = 0;
+        var failed = 0;
+        var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = ct };
+
+        await Parallel.ForEachAsync(bundles, parallelOptions, async (bundle, token) =>
+        {
+            try
+            {
+                var bytes = await resolved.Sources.FindBundleAsync(bundle, token);
+                foreach (var path in bundleIndexReader.ReadContainerPaths(bytes))
+                {
+                    entries.TryAdd(AssetCatalog.Normalize(path), bundle);
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                Interlocked.Increment(ref failed);
+                Console.Error.WriteLine($"Failed to read {bundle}: {e.Message}");
+            }
+
+            var done = Interlocked.Increment(ref read);
+            if (done % 1000 == 0)
+            {
+                Console.Error.WriteLine($"Read {done}/{bundles.Count} bundles, {entries.Count} assets so far");
+            }
+        });
+
+        AssetCatalog.Save(outputPath, entries);
+        Console.WriteLine($"Indexed {entries.Count} assets from {bundles.Count - failed}/{bundles.Count} bundles ({failed} unreadable), written to {outputPath}");
+        return failed > 0 ? 1 : 0;
     }
 
     private static async Task RunListAsync(string[] patterns, SourceSetOptions options, CancellationToken ct)

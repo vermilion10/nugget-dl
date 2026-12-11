@@ -106,6 +106,12 @@ public sealed class UnityBundleIndexReader : IBundleIndexReader
         return (am, afileInst, containerMap);
     }
 
+    public IReadOnlyList<string> ReadContainerPaths(byte[] bundleBytes)
+    {
+        var (_, _, containerMap) = LoadBundleContainer(bundleBytes);
+        return containerMap.Keys.ToList();
+    }
+
     public BundleSelfDescription? ReadBundleSelfDescription(byte[] bundleBytes)
     {
         var (am, afileInst, _) = LoadBundleContainer(bundleBytes);
