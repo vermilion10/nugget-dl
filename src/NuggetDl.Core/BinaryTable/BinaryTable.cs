@@ -435,7 +435,7 @@ public sealed class BinaryTable
             }
             else
             {
-                yield return FormatCell(value);
+                yield return value is System.Collections.ICollection ? string.Empty : FormatCell(value);
             }
         }
     }

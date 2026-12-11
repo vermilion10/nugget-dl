@@ -35,12 +35,8 @@ public static class SpriteCropping
 
         using var full = Image.LoadPixelData<Rgba32>(textureRgba, textureWidth, textureHeight);
 
-        // Unity's texture space has its origin at the bottom-left; the RGBA
-        // buffer here is already top-down (proven correct earlier against
-        // real textures - foam.png's gradient direction matched expectations
-        // with no extra flip applied), so the crop rect's Y needs converting
-        // once here rather than flipping the whole image at the end the way
-        // the Python version does over its bottom-up source.
+        // Unity's texture space has its origin at the bottom-left; TextureDecoding
+        // flips the decoded rows to top-down, so the crop rect's Y is converted here.
         var cropX = (int)Math.Round(rect.X);
         var cropY = (int)Math.Round(textureHeight - rect.Y - rect.Height);
         var cropWidth = (int)Math.Round(rect.Width);

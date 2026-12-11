@@ -44,7 +44,27 @@ public static class TextureDecoding
             return null;
         }
 
+        FlipRows(rgba, texture.m_Width, texture.m_Height);
         return (rgba, texture.m_Width, texture.m_Height);
+    }
+
+    private static void FlipRows(byte[] rgba, int width, int height)
+    {
+        var stride = width * 4;
+        if (stride <= 0 || height < 2 || rgba.Length < stride * height)
+        {
+            return;
+        }
+
+        var row = new byte[stride];
+        for (int top = 0, bottom = height - 1; top < bottom; top++, bottom--)
+        {
+            var topSpan = rgba.AsSpan(top * stride, stride);
+            var bottomSpan = rgba.AsSpan(bottom * stride, stride);
+            topSpan.CopyTo(row);
+            bottomSpan.CopyTo(topSpan);
+            row.CopyTo(bottomSpan);
+        }
     }
 
     private static byte[]? ResolveStreamedPictureData(
